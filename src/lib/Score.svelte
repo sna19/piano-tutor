@@ -2,6 +2,7 @@
 	import { onDestroy, onMount } from 'svelte';
 	import 'abcjs/abcjs-audio.css';
 	import { t } from './i18n.js';
+	import { onSoundReload, sound, startSound, wakeSound } from './audio.svelte.js';
 
 	/**
 	 * The notes of a piece on screen with sound (abcjs): drawn to the width of the screen, bars per line by the
@@ -28,20 +29,6 @@
 	// eslint-disable-next-line @typescript-eslint/no-explicit-any
 	let ctrl: any;
 	let lit: Element[] = [];
-	// 0.1 s of silence, WAV 8 kHz mono
-	const SILENCE = (() => {
-		const n = 800;
-		const b = new Uint8Array(44 + n);
-		const v = new DataView(b.buffer);
-		const w = (o: number, t: string) => [...t].forEach((c, i) => v.setUint8(o + i, c.charCodeAt(0)));
-		w(0, 'RIFF'); v.setUint32(4, 36 + n, true); w(8, 'WAVEfmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
-		v.setUint32(24, 8000, true); v.setUint32(28, 8000, true); v.setUint16(32, 1, true); v.setUint16(34, 8, true); w(36, 'data'); v.setUint32(40, n, true);
-		b.fill(128, 44);
-		let s = '';
-		for (const x of b) s += String.fromCharCode(x);
-		return 'data:audio/wav;base64,' + btoa(s);
-	})();
-
 	/** V: lines of the header in order — abcjs numbers voices this way */
 	const voiceNames = $derived([...abc.matchAll(/^V:(\S+)\s+clef=/gm)].map((m) => m[1]));
 	const hasHands = $derived(voiceNames.some((v) => v.startsWith('RH')) && voiceNames.some((v) => v.startsWith('LH')));
@@ -117,62 +104,29 @@
 		}, 250);
 	}
 
-	/**
-	 * iPhone: Web Audio is silenced by the ring/silent switch. Safari 17+ lets the page say it plays media
-	 * (audioSession «playback»); older iOS switch to that mode once an <audio> element plays — a silent one,
-	 * on the first tap.
-	 */
-	function unmuteIos() {
-		try {
-			const s = (navigator as Navigator & { audioSession?: { type: string } }).audioSession;
-			if (s) s.type = 'playback';
-		} catch {
-			/* not supported */
-		}
-		const unlock = () => {
-			const a = new Audio(SILENCE);
-			a.setAttribute('playsinline', '');
-			a.play().catch(() => {});
-			window.removeEventListener('touchend', unlock, true);
-			window.removeEventListener('click', unlock, true);
-		};
-		window.addEventListener('touchend', unlock, true);
-		window.addEventListener('click', unlock, true);
-	}
-
-	/**
-	 * iPhone suspends the audio context after a call, the lock screen or leaving the app, and does not wake it:
-	 * the sound «disappears». Wake it when the page is back and before every play.
-	 */
-	function wakeAudio() {
-		const c = abcjs?.synth?.activeAudioContext?.();
-		if (c && c.state !== 'running') c.resume().catch(() => {});
-	}
-	const onVisible = () => {
-		if (document.visibilityState === 'visible') wakeAudio();
-	};
-
+	let offReload: (() => void) | null = null;
 	onMount(async () => {
-		unmuteIos();
-		document.addEventListener('visibilitychange', onVisible);
-		window.addEventListener('pageshow', wakeAudio);
-		// a tap on the player wakes the sound first
-		audio?.addEventListener('pointerdown', wakeAudio, true);
 		abcjs = (await import('abcjs')).default;
+		// owner 27.11.2026: the sound after other apps — one module wakes or replaces it (audio.svelte.ts)
+		startSound(abcjs);
+		// a tap on the player wakes the sound first (the end of the touch is a gesture iOS counts)
+		audio?.addEventListener('touchend', wakeSound, true);
+		audio?.addEventListener('click', wakeSound, true);
 		draw();
 		if (abcjs.synth.supportsAudio()) {
 			ctrl = new abcjs.synth.SynthController();
 			ctrl.load(audio, cursor, { displayLoop: true, displayRestart: true, displayPlay: true, displayProgress: true, displayWarp: true });
 			await load();
+			offReload = onSoundReload(async () => {
+				ctrl?.pause?.();
+				await load();
+			});
 		} else problem = t('score.noAudio');
 		window.addEventListener('resize', onResize);
 	});
 	onDestroy(() => {
-		if (typeof window !== 'undefined') {
-			window.removeEventListener('resize', onResize);
-			window.removeEventListener('pageshow', wakeAudio);
-			document.removeEventListener('visibilitychange', onVisible);
-		}
+		if (typeof window !== 'undefined') window.removeEventListener('resize', onResize);
+		offReload?.();
 		ctrl?.pause?.();
 	});
 
@@ -201,12 +155,28 @@
 		<button class="chip" aria-label={t('score.smaller')} onclick={() => setZoom(1)}>A−</button>
 	</div>
 </div>
+{#if sound.off}
+	<!-- owner 27.11.2026: iPhone stopped the sound (another app, a call) — a tap brings it back -->
+	<button class="soundoff" onclick={wakeSound}>🔇 {t('score.soundOff')}</button>
+{/if}
 <div class="audio" bind:this={audio}></div>
 {#if problem}<p class="err">{problem}</p>{:else if !ready}<p class="muted small">{t('score.loading')}</p>{/if}
 <p class="muted small hint">{t('score.hint')}</p>
 <div class="paper" bind:this={paper}></div>
 
 <style>
+	.soundoff {
+		display: block;
+		width: 100%;
+		min-height: 44px;
+		margin: 6px 0;
+		border: 1px solid var(--line, #ccc);
+		border-radius: 10px;
+		background: var(--surface, #fff);
+		color: inherit;
+		font-size: 1rem;
+		cursor: pointer;
+	}
 	.tools {
 		display: flex;
 		flex-wrap: wrap;

@@ -80,6 +80,7 @@ const D = {
 	'score.loading': { ru: 'Загружаю звук фортепиано…', en: 'Loading the piano sound…' },
 	'score.noAudio': { ru: 'Этот браузер не умеет проигрывать звук', en: 'This browser cannot play sound' },
 	'score.audioFail': { ru: 'Звук не загрузился', en: 'The sound did not load' },
+	'score.soundOff': { ru: 'Звук остановлен — нажми, чтобы включить', en: 'The sound stopped — tap to turn it on' },
 	'score.hint': {
 		ru: '«Руки»: звучит только выбранная рука — вторую играете вы. Темп — поле с процентами в плеере, ⟳ — повтор.',
 		en: '“Hands”: only the chosen hand sounds — you play the other one. Tempo is the % field in the player, ⟳ repeats.'
